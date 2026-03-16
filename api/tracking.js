@@ -8,9 +8,6 @@ const CACHE_TTL = 60 * 1000; // ms
 // Couriers that require last digits of recipient's phone number
 const COURIER_PHONE_DIGITS = {
   jne: 5, // JNE: last 5 digits
-  "j&t": 4, // J&T Express: last 4 digits
-  jnt: 4, // J&T Express (alias)
-  sentral: 4, // Sentral Cargo: last 4 digits
 };
 
 export default async function handler(req, res) {
