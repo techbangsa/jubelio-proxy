@@ -5,13 +5,95 @@ const BASE_URL = process.env.BASE_URL;
 const cache = new Map();
 const CACHE_TTL = 60 * 1000; // ms
 
-// Couriers that require last digits of recipient's phone number
+// Couriers that require last digits of recipient's phone number.
+// J&T (jnt) does NOT require it — if provided it is still forwarded upstream.
 const COURIER_PHONE_DIGITS = {
   jne: 5, // JNE: last 5 digits
-  "j&t": 4, // J&T Express: last 4 digits
-  jnt: 4, // J&T Express (alias)
   sentral: 4, // Sentral Cargo: last 4 digits
 };
+
+// Sample (demo) waybills for the Shopify App Store review.
+//
+// App Store requirement 4.5.4 asks for sample AWB numbers per carrier in the
+// testing instructions. Real waybills stop resolving once the carrier purges
+// them (roughly 30-90 days), which would fail a review that happens weeks
+// after submission. These sentinel numbers always resolve, with a manifest
+// generated relative to today so the timeline never looks stale.
+//
+// They are inert for real traffic: only an exact match on one of these strings
+// reaches this branch, and the number itself is prefixed DEMO so the demo data
+// is recognizable as such on screen.
+const SAMPLE_AWBS = {
+  tiki: "DEMOTIKI00000001",
+  jnt: "DEMOJNT000000001",
+  sicepat: "DEMOSICEPAT00001",
+  ninja: "DEMONINJA0000001",
+  lion: "DEMOLION00000001",
+  sap: "DEMOSAP000000001",
+  wahana: "DEMOWAHANA000001",
+  pos: "DEMOPOS000000001",
+  jne: "DEMOJNE000000001",
+};
+
+const COURIER_NAMES = {
+  tiki: "TIKI",
+  jnt: "J&T Express",
+  sicepat: "SiCepat Express",
+  ninja: "Ninja Xpress",
+  lion: "Lion Parcel",
+  sap: "SAP Express",
+  wahana: "Wahana",
+  pos: "Pos Indonesia",
+  jne: "JNE",
+};
+
+// Manifest steps, as hours before "now" — always in the past, so the demo
+// shipment reads as delivered whenever the reviewer opens it.
+const SAMPLE_MANIFEST = [
+  { hoursAgo: 72, city: "JAKARTA", description: "SHIPMENT RECEIVED BY COURIER" },
+  { hoursAgo: 66, city: "JAKARTA", description: "PROCESSED AT ORIGIN SORTING CENTER" },
+  { hoursAgo: 44, city: "JAKARTA", description: "DEPARTED FROM ORIGIN GATEWAY" },
+  { hoursAgo: 20, city: "SURABAYA", description: "ARRIVED AT DESTINATION HUB" },
+  { hoursAgo: 8, city: "SURABAYA", description: "WITH DELIVERY COURIER" },
+  { hoursAgo: 3, city: "SURABAYA", description: "DELIVERED TO RECEIVER" },
+];
+
+// RajaOngkir reports manifest timestamps in WIB (UTC+7); match that so the
+// storefront widget renders the same kind of dates it gets from live data.
+function toWib(date) {
+  const wib = new Date(date.getTime() + 7 * 60 * 60 * 1000).toISOString();
+  return { manifest_date: wib.slice(0, 10), manifest_time: wib.slice(11, 19) };
+}
+
+// Build a RajaOngkir-shaped response for a sample waybill.
+function buildSampleResponse(courier, awbNumber) {
+  const now = Date.now();
+  const manifest = SAMPLE_MANIFEST.map((step) => ({
+    ...toWib(new Date(now - step.hoursAgo * 60 * 60 * 1000)),
+    manifest_description: step.description,
+    city_name: step.city,
+  }));
+
+  return {
+    meta: { message: "Sample tracking data (demo waybill)", code: 200, status: "success" },
+    data: {
+      demo: true,
+      summary: {
+        courier_code: courier,
+        courier_name: COURIER_NAMES[courier] || courier.toUpperCase(),
+        waybill_number: awbNumber,
+        service_code: "DEMO",
+        waybill_date: manifest[0].manifest_date,
+        shipper_name: "DEMO SHIPPER",
+        receiver_name: "DEMO RECEIVER",
+        origin: "JAKARTA",
+        destination: "SURABAYA",
+        status: "DELIVERED",
+      },
+      manifest,
+    },
+  };
+}
 
 export default async function handler(req, res) {
   res.setHeader("Access-Control-Allow-Origin", "*");
@@ -56,6 +138,13 @@ export default async function handler(req, res) {
         error: `last_phone_number must be exactly ${requiredDigits} digits for courier "${courier}".`,
       });
     }
+  }
+
+  // Sample waybill for App Store review — answered locally, never forwarded
+  // upstream. Placed after the phone check on purpose so the JNE sample still
+  // exercises the 5-digit verification the real JNE flow requires.
+  if (SAMPLE_AWBS[courierLower] === String(awbNumber).trim().toUpperCase()) {
+    return res.status(200).json(buildSampleResponse(courierLower, SAMPLE_AWBS[courierLower]));
   }
 
   // CACHE: Key unik per AWB-courier-phone
